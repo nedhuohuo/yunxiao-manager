@@ -34,6 +34,13 @@ export interface Template {
   updated_at?: string
 }
 
+export interface NameFilters {
+  assignees: string[]
+  statuses: string[]
+  sprints: string[]
+  priorities: string[]
+}
+
 export interface PushRule {
   id?: number
   name: string
@@ -43,7 +50,7 @@ export interface PushRule {
   track_task?: boolean
   track_bug?: boolean
   expire_days?: number
-  conditions?: Record<string, unknown> | null
+  name_filters?: NameFilters
   cron: string
   dingtalk_webhook?: string
   dingtalk_secret?: string
@@ -87,6 +94,8 @@ export interface WorkitemOptions {
   spaces: { space_id: string; category: string; item_count: number }[]
   statuses: string[]
   assignees: string[]
+  sprints: string[]
+  priorities: string[]
 }
 
 export const api = {

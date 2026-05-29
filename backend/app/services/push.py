@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from ..clients.dingtalk import DingTalkClient
 from ..clients.yunxiao import YunxiaoClient, build_conditions
 from ..models import WorkitemCache
-from . import condition_eval
+from . import name_filter
 
 # 完成阶段
 _DONE_STAGE = "4"
@@ -218,10 +218,10 @@ def collect_blocks_from_cache(
     track_task: bool = True,
     track_bug: bool = True,
     expire_days: int = 3,
-    conditions: dict[str, Any] | None = None,
+    name_filters: dict[str, Any] | None = None,
     tz: ZoneInfo,
 ) -> list[dict[str, Any]]:
-    """缓存版：从 workitem_cache 读取，按需求 + 本地条件过滤后分桶。"""
+    """缓存版：从 workitem_cache 读取，按需求 + 名称过滤后分桶。"""
     blocks = []
     for cat in _categories(track_task, track_bug):
         stmt = select(WorkitemCache).where(
@@ -230,12 +230,9 @@ def collect_blocks_from_cache(
         )
         if parent_identifier:
             stmt = stmt.where(WorkitemCache.parent_id == parent_identifier)
+        stmt = name_filter.apply_name_filters(stmt, name_filters)
         rows = db.scalars(stmt).all()
-        items = [
-            r.raw
-            for r in rows
-            if r.raw is not None and condition_eval.match(r.raw, conditions)
-        ]
+        items = [r.raw for r in rows if r.raw is not None]
         blocks.append(_collect(items, category=cat, expire_days=expire_days, tz=tz))
     return blocks
 
@@ -250,7 +247,7 @@ async def run_push(
     track_task: bool = True,
     track_bug: bool = True,
     expire_days: int = 3,
-    conditions: dict[str, Any] | None = None,
+    name_filters: dict[str, Any] | None = None,
     tz_name: str = "Asia/Shanghai",
     send: bool = True,
 ) -> dict[str, Any]:
@@ -262,7 +259,7 @@ async def run_push(
         track_task=track_task,
         track_bug=track_bug,
         expire_days=expire_days,
-        conditions=conditions,
+        name_filters=name_filters,
         tz=tz,
     )
 

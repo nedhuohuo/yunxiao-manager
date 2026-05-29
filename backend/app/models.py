@@ -96,8 +96,10 @@ class PushRule(Base):
     track_bug: Mapped[bool] = mapped_column(Boolean, default=True)
     # 快过期阈值（天）：未完成且截止日 <= 今天+N 天（含已逾期）
     expire_days: Mapped[int] = mapped_column(Integer, default=3)
-    # 云效 ListWorkitems 的额外 conditions JSON（如限定负责人/标签）
+    # 已废弃：旧版 ID 型 conditions，推送逻辑不再使用
     conditions: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # 名称化过滤：{"assignees":[],"statuses":[],"sprints":[],"priorities":[]}
+    name_filters: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # 调度：标准 5 段 cron 表达式，如 "0 18 * * 1-5"
     cron: Mapped[str] = mapped_column(String(64), default="0 18 * * 1-5")
@@ -152,6 +154,8 @@ class WorkitemCache(Base):
     parent_id: Mapped[str] = mapped_column(String(64), default="", index=True)
     id_path: Mapped[str] = mapped_column(Text, default="")
     sprint_id: Mapped[str] = mapped_column(String(64), default="")
+    sprint_name: Mapped[str] = mapped_column(String(128), default="")
+    priority_name: Mapped[str] = mapped_column(String(64), default="")
     due_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 计划完成时间 ms
     update_status_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     gmt_modified: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)

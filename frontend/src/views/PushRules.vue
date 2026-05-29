@@ -16,6 +16,9 @@
       <el-table-column label="指定需求" width="130">
         <template #default="{ row }">{{ row.parent_identifier || '—' }}</template>
       </el-table-column>
+      <el-table-column label="名称过滤" min-width="160">
+        <template #default="{ row }">{{ filterSummary(row.name_filters) }}</template>
+      </el-table-column>
       <el-table-column prop="expire_days" label="过期阈值" width="90">
         <template #default="{ row }">{{ row.expire_days }}天</template>
       </el-table-column>
@@ -39,7 +42,11 @@
         <el-form-item label="名称"><el-input v-model="editing.name" /></el-form-item>
         <el-form-item label="消息标题"><el-input v-model="editing.title" /></el-form-item>
         <el-form-item label="项目空间ID">
-          <el-input v-model="editing.space_identifier" placeholder="spaceIdentifier（项目ID）" />
+          <el-input
+            v-model="editing.space_identifier"
+            placeholder="spaceIdentifier（项目ID）"
+            @change="loadFilterOptions"
+          />
         </el-form-item>
         <el-form-item label="指定需求ID">
           <el-input v-model="editing.parent_identifier" placeholder="可选：只统计该需求下的任务/缺陷" />
@@ -52,12 +59,64 @@
           <el-input-number v-model="editing.expire_days" :min="0" :max="60" />
           <span style="margin-left:8px;color:#909399">未完成且截止日≤今天+N天（含已逾期）</span>
         </el-form-item>
+        <el-form-item label="负责人">
+          <el-select
+            v-model="editing.name_filters.assignees"
+            multiple
+            collapse-tags
+            collapse-tags-tooltip
+            clearable
+            filterable
+            placeholder="可选，按负责人名称过滤"
+            style="width: 100%"
+          >
+            <el-option v-for="a in filterOpts.assignees" :key="a" :label="a" :value="a" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="状态">
+          <el-select
+            v-model="editing.name_filters.statuses"
+            multiple
+            collapse-tags
+            collapse-tags-tooltip
+            clearable
+            filterable
+            placeholder="可选，按状态名称过滤"
+            style="width: 100%"
+          >
+            <el-option v-for="s in filterOpts.statuses" :key="s" :label="s" :value="s" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="迭代">
+          <el-select
+            v-model="editing.name_filters.sprints"
+            multiple
+            collapse-tags
+            collapse-tags-tooltip
+            clearable
+            filterable
+            placeholder="可选，按迭代名称过滤"
+            style="width: 100%"
+          >
+            <el-option v-for="s in filterOpts.sprints" :key="s" :label="s" :value="s" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="优先级">
+          <el-select
+            v-model="editing.name_filters.priorities"
+            multiple
+            collapse-tags
+            collapse-tags-tooltip
+            clearable
+            filterable
+            placeholder="可选，按优先级名称过滤"
+            style="width: 100%"
+          >
+            <el-option v-for="p in filterOpts.priorities" :key="p" :label="p" :value="p" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="Cron 表达式">
           <el-input v-model="editing.cron" placeholder="如 0 18 * * 1-5（工作日18点）" />
-        </el-form-item>
-        <el-form-item label="额外过滤(JSON)">
-          <el-input v-model="conditionsText" type="textarea" :rows="3"
-            placeholder='可留空。如限定负责人，可粘贴云效过滤器的 conditions JSON' />
         </el-form-item>
         <el-form-item label="钉钉Webhook">
           <el-input v-model="editing.dingtalk_webhook" placeholder="留空则用全局设置" />
@@ -76,16 +135,50 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api, type PushRule } from '../api'
+import { api, type NameFilters, type PushRule, type WorkitemOptions } from '../api'
+
+const emptyFilters = (): NameFilters => ({
+  assignees: [],
+  statuses: [],
+  sprints: [],
+  priorities: [],
+})
 
 const rules = ref<PushRule[]>([])
 const dialog = ref(false)
 const editing = ref<any>({})
-const conditionsText = ref('')
 const testing = ref<number | null>(null)
+const filterOpts = reactive<WorkitemOptions>({
+  space_ids: [],
+  spaces: [],
+  statuses: [],
+  assignees: [],
+  sprints: [],
+  priorities: [],
+})
+
+function filterSummary(nf?: NameFilters | null) {
+  if (!nf) return '—'
+  const parts: string[] = []
+  if (nf.assignees?.length) parts.push(`负责人×${nf.assignees.length}`)
+  if (nf.statuses?.length) parts.push(`状态×${nf.statuses.length}`)
+  if (nf.sprints?.length) parts.push(`迭代×${nf.sprints.length}`)
+  if (nf.priorities?.length) parts.push(`优先级×${nf.priorities.length}`)
+  return parts.length ? parts.join(' / ') : '—'
+}
+
+async function loadFilterOptions() {
+  if (!editing.value.space_identifier) return
+  try {
+    const o = await api.workitemOptions(editing.value.space_identifier)
+    Object.assign(filterOpts, o)
+  } catch {
+    /* ignore */
+  }
+}
 
 async function load() {
   rules.value = await api.listPushRules()
@@ -93,35 +186,44 @@ async function load() {
 
 function openCreate() {
   editing.value = {
-    name: '', title: '云效任务进度日报', space_identifier: '', parent_identifier: '',
-    track_task: true, track_bug: true, expire_days: 3,
-    cron: '0 18 * * 1-5', dingtalk_webhook: '', dingtalk_secret: '', enabled: true,
+    name: '',
+    title: '云效任务进度日报',
+    space_identifier: '',
+    parent_identifier: '',
+    track_task: true,
+    track_bug: true,
+    expire_days: 3,
+    name_filters: emptyFilters(),
+    cron: '0 18 * * 1-5',
+    dingtalk_webhook: '',
+    dingtalk_secret: '',
+    enabled: true,
   }
-  conditionsText.value = ''
+  Object.assign(filterOpts, { space_ids: [], spaces: [], statuses: [], assignees: [], sprints: [], priorities: [] })
   dialog.value = true
 }
 
 function openEdit(row: PushRule) {
-  editing.value = { ...row }
-  conditionsText.value = row.conditions ? JSON.stringify(row.conditions, null, 2) : ''
+  editing.value = {
+    ...row,
+    name_filters: { ...emptyFilters(), ...(row.name_filters || {}) },
+  }
   dialog.value = true
+  loadFilterOptions()
 }
 
 async function save() {
-  try {
-    editing.value.conditions = conditionsText.value.trim()
-      ? JSON.parse(conditionsText.value)
-      : null
-  } catch {
-    return ElMessage.error('额外过滤不是合法 JSON')
-  }
   if (!editing.value.track_task && !editing.value.track_bug) {
     return ElMessage.warning('统计范围至少选择任务或缺陷之一')
   }
+  const payload = {
+    ...editing.value,
+    name_filters: { ...emptyFilters(), ...(editing.value.name_filters || {}) },
+  }
   if (editing.value.id) {
-    await api.updatePushRule(editing.value.id, editing.value)
+    await api.updatePushRule(editing.value.id, payload)
   } else {
-    await api.createPushRule(editing.value)
+    await api.createPushRule(payload)
   }
   ElMessage.success('已保存')
   dialog.value = false

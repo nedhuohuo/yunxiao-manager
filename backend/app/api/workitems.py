@@ -70,11 +70,23 @@ def options(
             WorkitemCache.assignee_name
         )
     ).all()
+    sprints = db.scalars(
+        base.with_only_columns(distinct(WorkitemCache.sprint_name)).order_by(
+            WorkitemCache.sprint_name
+        )
+    ).all()
+    priorities = db.scalars(
+        base.with_only_columns(distinct(WorkitemCache.priority_name)).order_by(
+            WorkitemCache.priority_name
+        )
+    ).all()
     return {
         "space_ids": space_ids,
         "spaces": spaces,
         "statuses": [s for s in statuses if s],
         "assignees": [a for a in assignees if a],
+        "sprints": [s for s in sprints if s],
+        "priorities": [p for p in priorities if p],
     }
 
 

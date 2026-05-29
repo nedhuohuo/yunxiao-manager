@@ -58,7 +58,7 @@ async def _execute_rule(rule_id: int) -> None:
                 track_task=rule.track_task,
                 track_bug=rule.track_bug,
                 expire_days=rule.expire_days,
-                conditions=rule.conditions,
+                name_filters=rule.name_filters,
                 tz_name=settings.tz,
             )
             log = RunLog(

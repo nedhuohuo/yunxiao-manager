@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # ---------- 模板节点 ----------
@@ -83,20 +83,37 @@ class BatchCreateResult(BaseModel):
 
 
 # ---------- 推送规则 ----------
+class NameFilters(BaseModel):
+    assignees: list[str] = Field(default_factory=list)
+    statuses: list[str] = Field(default_factory=list)
+    sprints: list[str] = Field(default_factory=list)
+    priorities: list[str] = Field(default_factory=list)
+
+
 class PushRuleBase(BaseModel):
     name: str
     enabled: bool = True
     space_identifier: str
-    # 可选：只统计该需求（父工作项）下的任务/缺陷
     parent_identifier: str = ""
     track_task: bool = True
     track_bug: bool = True
     expire_days: int = 3
-    conditions: dict[str, Any] | None = None
+    name_filters: NameFilters = Field(default_factory=NameFilters)
     cron: str = "0 18 * * 1-5"
     dingtalk_webhook: str = ""
     dingtalk_secret: str = ""
     title: str = "云效任务进度日报"
+
+    @field_validator("name_filters", mode="before")
+    @classmethod
+    def coerce_name_filters(cls, v: Any) -> Any:
+        if v is None or v == {}:
+            return NameFilters()
+        if isinstance(v, NameFilters):
+            return v
+        if isinstance(v, dict):
+            return NameFilters(**v)
+        return NameFilters()
 
 
 class PushRuleIn(PushRuleBase):

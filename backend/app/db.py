@@ -57,7 +57,12 @@ def _migrate() -> None:
             "track_task": "BOOLEAN DEFAULT 1",
             "track_bug": "BOOLEAN DEFAULT 1",
             "expire_days": "INTEGER DEFAULT 3",
-        }
+            "name_filters": "JSON",
+        },
+        "workitem_cache": {
+            "sprint_name": "VARCHAR(128) DEFAULT ''",
+            "priority_name": "VARCHAR(64) DEFAULT ''",
+        },
     }
     inspector = inspect(engine)
     existing_tables = set(inspector.get_table_names())

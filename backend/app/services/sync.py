@@ -74,6 +74,15 @@ def _obj_field(item: dict[str, Any], key: str, sub: str) -> str:
     return str(v or "")
 
 
+def _priority_name_from_item(item: dict[str, Any]) -> str:
+    for f in item.get("customFieldValues") or []:
+        if f.get("fieldName") == "优先级" or f.get("fieldId") == "priority":
+            vals = f.get("values") or []
+            if vals:
+                return str(vals[0].get("displayValue") or vals[0].get("identifier") or "")
+    return ""
+
+
 def _to_cache(item: dict[str, Any], space_id: str, category: str, tz: ZoneInfo) -> dict[str, Any]:
     return {
         "id": str(item.get("id") or ""),
@@ -88,6 +97,8 @@ def _to_cache(item: dict[str, Any], space_id: str, category: str, tz: ZoneInfo) 
         "parent_id": str(item.get("parentId") or ""),
         "id_path": item.get("idPath") or "",
         "sprint_id": _obj_field(item, "sprint", "id"),
+        "sprint_name": _obj_field(item, "sprint", "name"),
+        "priority_name": _priority_name_from_item(item),
         "due_at": _due_ms_from_item(item, tz),
         "update_status_at": _to_ms(item.get("updateStatusAt")),
         "gmt_modified": _to_ms(item.get("gmtModified")),
