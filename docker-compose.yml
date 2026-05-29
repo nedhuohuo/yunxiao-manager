@@ -1,0 +1,11 @@
+services:
+  yunxiao-manager:
+    build: .
+    container_name: yunxiao-manager
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data          # SQLite 持久化
+    env_file:
+      - .env
+    restart: always
