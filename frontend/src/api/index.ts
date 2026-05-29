@@ -50,6 +50,45 @@ export interface PushRule {
   title?: string
 }
 
+export interface Workitem {
+  id: string
+  serial_number: string
+  subject: string
+  category: string
+  status_name: string
+  status_stage: string
+  assignee_name: string
+  parent_id: string
+  due_at: number | null
+  update_status_at: number | null
+  gmt_modified: number | null
+  gmt_create: number | null
+  done: boolean
+  expiring: boolean
+}
+
+export interface WorkitemQuery {
+  space_id?: string
+  category?: string
+  status?: string
+  assignee?: string
+  parent_id?: string
+  keyword?: string
+  bucket?: string
+  expire_days?: number
+  sort_by?: string
+  order?: string
+  page?: number
+  page_size?: number
+}
+
+export interface WorkitemOptions {
+  space_ids: string[]
+  spaces: { space_id: string; category: string; item_count: number }[]
+  statuses: string[]
+  assignees: string[]
+}
+
 export const api = {
   // 模板
   listTemplates: (): Promise<Template[]> => http.get('/api/templates'),
@@ -84,4 +123,16 @@ export const api = {
   // 日志
   logs: (kind?: string): Promise<any[]> =>
     http.get('/api/logs', { params: kind ? { kind } : {} }),
+
+  // 任务/缺陷查看
+  listWorkitems: (
+    q: WorkitemQuery,
+  ): Promise<{ total: number; page: number; page_size: number; items: Workitem[] }> =>
+    http.get('/api/workitems', { params: q }),
+  workitemOptions: (space_id?: string, category?: string): Promise<WorkitemOptions> =>
+    http.get('/api/workitems/options', { params: { space_id, category } }),
+
+  // 同步
+  syncState: (): Promise<any[]> => http.get('/api/sync/state'),
+  runSync: (full = false): Promise<any> => http.post('/api/sync/run', null, { params: { full } }),
 }

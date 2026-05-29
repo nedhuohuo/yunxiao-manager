@@ -8,7 +8,6 @@ from ..models import PushRule
 from ..schemas import PushRuleIn, PushRuleOut
 from ..services import push as push_service
 from ..services import scheduler
-from .deps import build_yunxiao
 
 router = APIRouter(prefix="/api/push-rules", tags=["push-rules"])
 
@@ -59,16 +58,15 @@ async def test_rule(rule_id: int, db: Session = Depends(get_db)):
     if not rule:
         raise HTTPException(404, "规则不存在")
 
-    yx = build_yunxiao(db)
     webhook = rule.dingtalk_webhook or rconf.resolve(db, "dingtalk_webhook")
     secret = rule.dingtalk_secret or rconf.resolve(db, "dingtalk_secret")
     from ..config import get_settings
 
     has_webhook = bool(webhook)
     try:
-        dingtalk = DingTalkClient(webhook or "", secret or "")
+        dingtalk = DingTalkClient(webhook, secret or "") if has_webhook else None
         result = await push_service.run_push(
-            yx=yx,
+            db=db,
             dingtalk=dingtalk,
             title=rule.title,
             space_identifier=rule.space_identifier,

@@ -3,6 +3,7 @@
     <el-aside width="210px" class="aside">
       <div class="logo">云效管理工具</div>
       <el-menu :default-active="route.path" router>
+        <el-menu-item index="/workitems"><el-icon><List /></el-icon>任务/缺陷</el-menu-item>
         <el-menu-item index="/batch"><el-icon><Plus /></el-icon>批量创建</el-menu-item>
         <el-menu-item index="/templates"><el-icon><Files /></el-icon>模板管理</el-menu-item>
         <el-menu-item index="/push-rules"><el-icon><Bell /></el-icon>推送规则</el-menu-item>

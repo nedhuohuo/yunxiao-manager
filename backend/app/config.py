@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     tz: str = "Asia/Shanghai"
     app_port: int = 8000
 
+    # 缓存同步
+    sync_interval_minutes: int = 10  # 增量同步间隔
+    full_sync_cron: str = "0 3 * * *"  # 每日全量对账
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -52,19 +52,20 @@ class YunxiaoClient:
                 f"{data.get('errorMessage') or data.get('errorMsg')}"
             )
 
-    async def search_workitems(
+    async def iter_pages(
         self,
         *,
         space_identifier: str,
         category: str = "Req",
         conditions: dict[str, Any] | None = None,
+        order_by: str | None = None,
+        sort: str = "desc",
         per_page: int = 200,
-        max_pages: int = 50,
-    ) -> list[dict[str, Any]]:
-        """搜索工作项，自动翻页拉全部。返回 oapi 风格的工作项对象列表。"""
+        max_pages: int = 200,
+    ):
+        """按页生成工作项（异步生成器），便于增量同步时提前停止翻页。"""
         import json as _json
 
-        items: list[dict[str, Any]] = []
         page = 1
         url = self._url("/workitems:search")
         while page <= max_pages:
@@ -76,12 +77,15 @@ class YunxiaoClient:
             }
             if conditions:
                 body["conditions"] = _json.dumps(conditions, ensure_ascii=False)
+            if order_by:
+                body["orderBy"] = order_by
+                body["sort"] = sort
             resp = await self._request("POST", url, content=_json.dumps(body))
             data = resp.json()
             self._check_error(data)
             if not isinstance(data, list) or not data:
                 break
-            items.extend(data)
+            yield data
             next_page = resp.headers.get("x-next-page")
             if not next_page:
                 break
@@ -89,6 +93,30 @@ class YunxiaoClient:
                 page = int(next_page)
             except ValueError:
                 break
+
+    async def search_workitems(
+        self,
+        *,
+        space_identifier: str,
+        category: str = "Req",
+        conditions: dict[str, Any] | None = None,
+        order_by: str | None = None,
+        sort: str = "desc",
+        per_page: int = 200,
+        max_pages: int = 200,
+    ) -> list[dict[str, Any]]:
+        """搜索工作项，自动翻页拉全部。返回 oapi 风格的工作项对象列表。"""
+        items: list[dict[str, Any]] = []
+        async for page_items in self.iter_pages(
+            space_identifier=space_identifier,
+            category=category,
+            conditions=conditions,
+            order_by=order_by,
+            sort=sort,
+            per_page=per_page,
+            max_pages=max_pages,
+        ):
+            items.extend(page_items)
         return items
 
     # 兼容旧调用名

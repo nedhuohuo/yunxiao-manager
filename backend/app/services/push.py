@@ -14,8 +14,13 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from ..clients.dingtalk import DingTalkClient
 from ..clients.yunxiao import YunxiaoClient, build_conditions
+from ..models import WorkitemCache
+from . import condition_eval
 
 # 完成阶段
 _DONE_STAGE = "4"
@@ -172,6 +177,15 @@ def build_markdown(title: str, scope_note: str, blocks: list[dict[str, Any]], tz
     return "\n".join(lines).rstrip()
 
 
+def _categories(track_task: bool, track_bug: bool) -> list[str]:
+    categories: list[str] = []
+    if track_task:
+        categories.append("Task")
+    if track_bug:
+        categories.append("Bug")
+    return categories or ["Task"]
+
+
 async def collect_blocks(
     yx: YunxiaoClient,
     *,
@@ -183,17 +197,10 @@ async def collect_blocks(
     conditions: dict[str, Any] | None = None,
     tz: ZoneInfo,
 ) -> list[dict[str, Any]]:
-    categories: list[str] = []
-    if track_task:
-        categories.append("Task")
-    if track_bug:
-        categories.append("Bug")
-    if not categories:
-        categories = ["Task"]
-
+    """实时版（直接打云效）。保留用于校验/兜底。"""
     merged = build_conditions(parent_identifier or None, conditions)
     blocks = []
-    for cat in categories:
+    for cat in _categories(track_task, track_bug):
         items = await yx.search_workitems(
             space_identifier=space_identifier,
             category=cat,
@@ -203,10 +210,40 @@ async def collect_blocks(
     return blocks
 
 
+def collect_blocks_from_cache(
+    db: Session,
+    *,
+    space_identifier: str,
+    parent_identifier: str = "",
+    track_task: bool = True,
+    track_bug: bool = True,
+    expire_days: int = 3,
+    conditions: dict[str, Any] | None = None,
+    tz: ZoneInfo,
+) -> list[dict[str, Any]]:
+    """缓存版：从 workitem_cache 读取，按需求 + 本地条件过滤后分桶。"""
+    blocks = []
+    for cat in _categories(track_task, track_bug):
+        stmt = select(WorkitemCache).where(
+            WorkitemCache.space_id == space_identifier,
+            WorkitemCache.category == cat,
+        )
+        if parent_identifier:
+            stmt = stmt.where(WorkitemCache.parent_id == parent_identifier)
+        rows = db.scalars(stmt).all()
+        items = [
+            r.raw
+            for r in rows
+            if r.raw is not None and condition_eval.match(r.raw, conditions)
+        ]
+        blocks.append(_collect(items, category=cat, expire_days=expire_days, tz=tz))
+    return blocks
+
+
 async def run_push(
     *,
-    yx: YunxiaoClient,
-    dingtalk: DingTalkClient,
+    db: Session,
+    dingtalk: DingTalkClient | None,
     title: str,
     space_identifier: str,
     parent_identifier: str = "",
@@ -218,8 +255,8 @@ async def run_push(
     send: bool = True,
 ) -> dict[str, Any]:
     tz = ZoneInfo(tz_name)
-    blocks = await collect_blocks(
-        yx,
+    blocks = collect_blocks_from_cache(
+        db,
         space_identifier=space_identifier,
         parent_identifier=parent_identifier,
         track_task=track_task,
@@ -233,7 +270,7 @@ async def run_push(
     if parent_identifier:
         scope_note += f" ｜ 需求 {parent_identifier}"
     text = build_markdown(title, scope_note, blocks, tz)
-    if send:
+    if send and dingtalk is not None:
         await dingtalk.send_markdown(title, text)
 
     return {

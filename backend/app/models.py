@@ -2,12 +2,14 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -121,13 +123,53 @@ class Setting(Base):
 
 
 class RunLog(Base):
-    """执行记录：批量创建批次 / 推送结果。"""
+    """执行记录：批量创建批次 / 推送结果 / 同步。"""
 
     __tablename__ = "run_logs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    kind: Mapped[str] = mapped_column(String(32))  # batch_create / push
+    kind: Mapped[str] = mapped_column(String(32))  # batch_create / push / sync
     status: Mapped[str] = mapped_column(String(16))  # success / partial / failed
     summary: Mapped[str] = mapped_column(Text, default="")
     detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class WorkitemCache(Base):
+    """云效工作项本地缓存：定时同步后，推送报表直接读这里。"""
+
+    __tablename__ = "workitem_cache"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # 云效工作项 id
+    space_id: Mapped[str] = mapped_column(String(64), index=True)
+    category: Mapped[str] = mapped_column(String(32), index=True)  # Task/Bug/Req
+    serial_number: Mapped[str] = mapped_column(String(64), default="")
+    subject: Mapped[str] = mapped_column(Text, default="")
+    status_name: Mapped[str] = mapped_column(String(64), default="")
+    status_stage: Mapped[str] = mapped_column(String(16), default="")  # statusStageId
+    assignee_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    assignee_name: Mapped[str] = mapped_column(String(128), default="")
+    parent_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    id_path: Mapped[str] = mapped_column(Text, default="")
+    sprint_id: Mapped[str] = mapped_column(String(64), default="")
+    due_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 计划完成时间 ms
+    update_status_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    gmt_modified: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    gmt_create: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    raw: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # 完整字段，供本地条件过滤
+    synced_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class SyncState(Base):
+    """每个 (space, category) 的同步水位线与状态。"""
+
+    __tablename__ = "sync_state"
+    __table_args__ = (UniqueConstraint("space_id", "category", name="uq_sync_space_cat"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    space_id: Mapped[str] = mapped_column(String(64), index=True)
+    category: Mapped[str] = mapped_column(String(32))
+    last_modified_ms: Mapped[int] = mapped_column(BigInteger, default=0)  # 增量水位线
+    last_incremental_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_full_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    item_count: Mapped[int] = mapped_column(Integer, default=0)

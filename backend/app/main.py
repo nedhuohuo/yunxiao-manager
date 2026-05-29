@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .api import batch, meta, push_rules, settings, templates
+from .api import batch, meta, push_rules, settings, sync, templates, workitems
 from .db import init_db
 from .services import scheduler
 
@@ -38,6 +38,8 @@ app.include_router(batch.router)
 app.include_router(push_rules.router)
 app.include_router(settings.router)
 app.include_router(meta.router)
+app.include_router(sync.router)
+app.include_router(workitems.router)
 
 
 @app.get("/api/health")
