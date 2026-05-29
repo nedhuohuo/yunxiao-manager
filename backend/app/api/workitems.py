@@ -82,7 +82,7 @@ def options(
 def list_workitems(
     space_id: str = Query(""),
     category: str = Query("", description="Task / Bug，留空为全部"),
-    status: str = Query(""),
+    status: str = Query("", description="逗号分隔的状态名，支持多选"),
     assignee: str = Query(""),
     parent_id: str = Query(""),
     keyword: str = Query(""),
@@ -106,7 +106,9 @@ def list_workitems(
     if category:
         conds.append(WorkitemCache.category == category)
     if status:
-        conds.append(WorkitemCache.status_name == status)
+        names = [s.strip() for s in status.split(",") if s.strip()]
+        if names:
+            conds.append(WorkitemCache.status_name.in_(names))
     if assignee:
         conds.append(WorkitemCache.assignee_name == assignee)
     if parent_id:
