@@ -1,11 +1,17 @@
-"""定时推送：统计「今日完成 / 剩余未完成 / 快过期」的任务与缺陷，推送钉钉。
+"""定时推送：统计任务/缺陷进度，生成 Markdown 表格日报推送钉钉。
 
-基于云效 oapi 工作项数据：
-- 完成判定：statusStageId == "4"（完成/关闭阶段，如「已完成」「已关闭」）。
-- 今日完成：已完成 且 updateStatusAt（状态更新时间）落在今天。
-- 剩余未完成：未到完成阶段，且状态不属于「已取消/暂不修复/无效缺陷/重复缺陷」等终态。
-- 快过期：剩余未完成 且 计划完成时间 <= 今天 + expire_days 天（含已逾期）。
-  截止日期直接取搜索返回里内联的 customFieldValues（fieldName=「计划完成时间」）。
+报表结构（任务、缺陷各一段）：
+- 摘要行：今日完成 / 剩余未完成 / 快过期
+- 负责人汇总 Markdown 表格（总数、待处理、处理中、已解决、已关闭）
+- 剩余未完成明细 Markdown 表格（快过期合并进「提醒」列，不重复列出）
+
+统计口径：
+- 完成判定：statusStageId == "4"（完成/关闭阶段）
+- 今日完成：已完成且 updateStatusAt 落在今天
+- 剩余未完成：未到完成阶段，且非「已取消/暂不修复/无效缺陷/重复缺陷」
+- 快过期：剩余未完成且计划完成时间 <= 今天 + expire_days 天（含已逾期）
+
+注意：Markdown 管道表格在钉钉手机端可能渲染异常（客户端限制），PC 端正常。
 """
 
 from __future__ import annotations
@@ -31,6 +37,9 @@ _DUE_NAME_KEYS = ("计划完成", "截止", "期望完成", "到期", "deadline"
 _DT_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d")
 
 CATEGORY_LABELS = {"Task": "📋 任务", "Bug": "🐞 缺陷"}
+_UNASSIGNED = "未分配"
+_MAX_DETAIL_ITEMS = 20
+_MAX_TITLE_LEN = 40
 
 
 def _to_ms(v: Any) -> int | None:
@@ -66,10 +75,82 @@ def _is_done(item: dict[str, Any]) -> bool:
     return str(item.get("statusStageId") or "") == _DONE_STAGE
 
 
-def _assignee(item: dict[str, Any]) -> str:
+def _assignee_name(item: dict[str, Any]) -> str:
     a = item.get("assignedTo")
     name = a.get("name") if isinstance(a, dict) else a
-    return f" @{name}" if name else ""
+    name = str(name).strip() if name else ""
+    return name or _UNASSIGNED
+
+
+def _item_key(item: dict[str, Any]) -> str:
+    return str(item.get("identifier") or item.get("serialNumber") or "")
+
+
+def _cell(text: Any, *, truncate: int | None = None) -> str:
+    s = str(text or "").replace("|", "/").replace("\n", " ").strip()
+    if truncate and len(s) > truncate:
+        return s[: truncate - 1] + "…"
+    return s
+
+
+def _cell_title(text: Any) -> str:
+    return _cell(text, truncate=_MAX_TITLE_LEN)
+
+
+def _md_table(
+    headers: list[str],
+    rows: list[list[str]],
+    aligns: list[str] | None = None,
+) -> list[str]:
+    """生成标准 Markdown 管道表格（表头 / 分隔 / 数据行）。"""
+    if not headers:
+        return []
+    aligns = aligns or ["l"] * len(headers)
+    sep_parts: list[str] = []
+    for a in aligns:
+        if a == "r":
+            sep_parts.append("---:")
+        elif a == "c":
+            sep_parts.append(":---:")
+        else:
+            sep_parts.append(":---")
+
+    lines = [
+        "| " + " | ".join(_cell(h) for h in headers) + " |",
+        "| " + " | ".join(sep_parts) + " |",
+    ]
+    for row in rows:
+        padded = row + [""] * (len(headers) - len(row))
+        lines.append("| " + " | ".join(_cell(c) for c in padded[: len(headers)]) + " |")
+    return lines
+
+
+def aggregate_by_assignee(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """按负责人汇总各状态阶段计数（stage 1–4 分桶，5/未知仅计入总数）。"""
+    buckets: dict[str, dict[str, Any]] = {}
+    for it in items:
+        name = _assignee_name(it)
+        if name not in buckets:
+            buckets[name] = {
+                "name": name,
+                "total": 0,
+                "pending": 0,
+                "doing": 0,
+                "resolved": 0,
+                "closed": 0,
+            }
+        row = buckets[name]
+        row["total"] += 1
+        stage = str(it.get("statusStageId") or "")
+        if stage == "1":
+            row["pending"] += 1
+        elif stage == "2":
+            row["doing"] += 1
+        elif stage == "3":
+            row["resolved"] += 1
+        elif stage == "4":
+            row["closed"] += 1
+    return sorted(buckets.values(), key=lambda x: (-x["total"], x["name"]))
 
 
 def _due_dt(item: dict[str, Any], tz: ZoneInfo) -> datetime | None:
@@ -139,6 +220,79 @@ def _due_label(due: datetime, now: datetime) -> str:
     return f"{days}天内"
 
 
+def _format_assignee_stats(stats: list[dict[str, Any]]) -> list[str]:
+    if not stats:
+        return []
+    headers = ["负责人", "总数", "待处理", "处理中", "已解决", "已关闭"]
+    rows = [
+        [
+            _cell(row["name"]),
+            str(row["total"]),
+            str(row["pending"]),
+            str(row["doing"]),
+            str(row["resolved"]),
+            str(row["closed"]),
+        ]
+        for row in stats
+    ]
+    return ["", "**按负责人统计**", ""] + _md_table(
+        headers, rows, ["l", "r", "r", "r", "r", "r"]
+    )
+
+
+def _detail_row(
+    item: dict[str, Any],
+    *,
+    tz: ZoneInfo,
+    now: datetime,
+    show_due: bool,
+    due: datetime | None,
+    expiring: bool,
+) -> list[str]:
+    num = _cell(item.get("serialNumber", ""))
+    assignee = _cell(_assignee_name(item))
+    subject = _cell_title(item.get("subject", "(无标题)"))
+    if show_due:
+        due_str = due.strftime("%m-%d") if due else "—"
+        urgency = f"⚠️{_due_label(due, now)}" if expiring and due else ""
+        return [num, assignee, due_str, urgency, subject]
+    status = _cell(_status_name(item))
+    return [num, assignee, status, subject]
+
+
+def _format_detail_section(
+    title: str,
+    headers: list[str],
+    items: list[dict[str, Any]],
+    *,
+    tz: ZoneInfo,
+    now: datetime,
+    show_due: bool,
+    expiring_due: dict[str, datetime],
+) -> list[str]:
+    if not items:
+        return []
+    rows: list[list[str]] = []
+    for it in items[:_MAX_DETAIL_ITEMS]:
+        key = _item_key(it)
+        due = expiring_due.get(key) or (_due_dt(it, tz) if show_due else None)
+        expiring = key in expiring_due
+        rows.append(
+            _detail_row(
+                it,
+                tz=tz,
+                now=now,
+                show_due=show_due,
+                due=due,
+                expiring=expiring,
+            )
+        )
+    lines = ["", f"**{title}**", ""] + _md_table(headers, rows)
+    if len(items) > _MAX_DETAIL_ITEMS:
+        lines.append(f"…… 还有 {len(items) - _MAX_DETAIL_ITEMS} 条")
+    return lines
+
+
 def build_markdown(title: str, scope_note: str, blocks: list[dict[str, Any]], tz: ZoneInfo) -> str:
     now = datetime.now(tz)
     lines = [f"### {title}", f"> {scope_note} ｜ {now:%Y-%m-%d %H:%M}", ""]
@@ -148,30 +302,44 @@ def build_markdown(title: str, scope_note: str, blocks: list[dict[str, Any]], tz
         nd, nr, ne = len(b["today_done"]), len(b["remaining"]), len(b["expiring"])
         lines.append(f"**{label}**  今日完成 {nd} ｜ 剩余 {nr} ｜ 快过期 {ne}")
 
-        if b["expiring"]:
-            for it in b["expiring"][:20]:
-                due: datetime = it["_due"]
-                num = it.get("serialNumber", "")
-                prefix = f"{num} " if num else ""
-                lines.append(
-                    f"  ⚠️ {_due_label(due, b['now'])} {prefix}{it.get('subject', '(无标题)')}"
-                    f"{_assignee(it)}（截止 {due:%m-%d}）"
-                )
-            if ne > 20:
-                lines.append(f"  - …… 还有 {ne - 20} 条快过期")
-        elif b["due_total"] == 0:
-            lines.append("  ·（本类工作项未填写计划完成时间，快过期不可用）")
+        lines.extend(_format_assignee_stats(b.get("assignee_stats") or []))
 
-        if b["remaining"]:
-            lines.append(f"  剩余未完成清单（{nr}）：")
-            for it in b["remaining"][:20]:
-                num = it.get("serialNumber", "")
-                prefix = f"{num} " if num else ""
-                lines.append(
-                    f"  - {prefix}{it.get('subject', '(无标题)')}{_assignee(it)}"
+        if b["today_done"]:
+            lines.extend(
+                _format_detail_section(
+                    f"今日完成（{nd}）",
+                    ["编号", "负责人", "状态", "标题"],
+                    b["today_done"],
+                    tz=tz,
+                    now=b["now"],
+                    show_due=False,
+                    expiring_due={},
                 )
-            if nr > 20:
-                lines.append(f"  - …… 还有 {nr - 20} 条")
+            )
+
+        show_due = b["due_total"] > 0
+        if not show_due and nr > 0:
+            lines.append("·（未填写计划完成时间，快过期不可用）")
+
+        expiring_due = {_item_key(it): it["_due"] for it in b["expiring"]}
+        if b["remaining"]:
+            remaining_headers = (
+                ["编号", "负责人", "截止", "提醒", "标题"]
+                if show_due
+                else ["编号", "负责人", "状态", "标题"]
+            )
+            lines.extend(
+                _format_detail_section(
+                    f"剩余未完成（{nr}）",
+                    remaining_headers,
+                    b["remaining"],
+                    tz=tz,
+                    now=b["now"],
+                    show_due=show_due,
+                    expiring_due=expiring_due,
+                )
+            )
+
         lines.append("")
 
     return "\n".join(lines).rstrip()
@@ -206,7 +374,9 @@ async def collect_blocks(
             category=cat,
             conditions=merged,
         )
-        blocks.append(_collect(items, category=cat, expire_days=expire_days, tz=tz))
+        block = _collect(items, category=cat, expire_days=expire_days, tz=tz)
+        block["assignee_stats"] = aggregate_by_assignee(items)
+        blocks.append(block)
     return blocks
 
 
@@ -233,7 +403,9 @@ def collect_blocks_from_cache(
         stmt = name_filter.apply_name_filters(stmt, name_filters)
         rows = db.scalars(stmt).all()
         items = [r.raw for r in rows if r.raw is not None]
-        blocks.append(_collect(items, category=cat, expire_days=expire_days, tz=tz))
+        block = _collect(items, category=cat, expire_days=expire_days, tz=tz)
+        block["assignee_stats"] = aggregate_by_assignee(items)
+        blocks.append(block)
     return blocks
 
 
